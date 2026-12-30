@@ -20,8 +20,8 @@ except ImportError:
     np = None
 
 if np is not None:
-    from research.voice.data import COMMANDS, PROMPTS, RATE, SHAPE, clips, features, read_pcm
-    from research.voice.network import classify, load, scores, shapes
+    from research.voice.data import COMMANDS, NEGATIVE_HINTS, OTHER, PROMPTS, RATE, SHAPE, clips, features, read_pcm
+    from research.voice.network import calibrate, classify, load, scores, shapes
     from research.voice.recognize import Recognizer, command
     from research.voice.tinyasr import trim_silence
     from tools.voice_lab import add_noise, evaluate
@@ -40,7 +40,8 @@ class InputTests(unittest.TestCase):
             self.assertEqual(command(text + '。'), label)
             for other in ('不要' + text, text + '吗', text + '？', text + text, text + '。取消', text + '，嗯。'):
                 self.assertEqual(command(other), 0, other)
-        negatives = PROMPTS['other'] + PROMPTS['unseen']
+        negatives = OTHER + PROMPTS['unseen'] + PROMPTS['challenge']
+        self.assertTrue(set(NEGATIVE_HINTS) <= set(negatives))
         self.assertEqual(len(set(negatives)), len(negatives))
         for phrase in ['', *negatives]:
             self.assertEqual(command(phrase), 0, phrase)
@@ -101,6 +102,17 @@ class InputTests(unittest.TestCase):
         ref = add_noise(pcm, 15, 41)
         np.testing.assert_array_equal(ref, add_noise(pcm, 15, 41))
         self.assertAlmostEqual(20 * np.log10(1024 / np.std(ref)), 15, places=1)
+
+    def test_development_margin_rejects_wrong_action_and_caps_false_positives(self):
+        labels = np.array([0] * 100 + [1, 2])
+        scores = np.array([[100, 10, 20]] * 100 + [[0, 99, 10], [0, 10, 99]])
+        self.assertEqual(calibrate(scores, labels), 32)
+        scores[:4] = [[0, 100, 0], [0, 80, 0], [0, 42, 0], [0, 42, 0]]
+        margin = calibrate(scores, labels)
+        self.assertEqual(margin, 43)
+        self.assertEqual(np.count_nonzero(classify(scores, margin)[:100]), 2)
+        scores[-1] = [0, 63, 0]
+        self.assertEqual(calibrate(scores, labels), 64)
 
     def test_ties_and_boundary(self):
         logits = np.array([[5, 12, 12], [10, 18, 3], [8, 5, 15], [20, 15, 9]])
@@ -188,6 +200,20 @@ class VoiceTests(unittest.TestCase):
         model_files(self.folder, bias=63)
         self.assertEqual(Recognizer(self.folder).decide(x, peer).consensus, 'ignore')
 
+    def test_hints_alone_cannot_turn_a_different_utterance_into_a_command(self):
+        peer = Mock()
+        x = sample()
+        for text in ('相机立即快照。', '相机一起拍照。', '相机立即拍照吗？', '', PROMPTS['cancel']):
+            peer.transcribe.side_effect = [PROMPTS['shoot'], text]
+            result = self.model.decide(x, peer)
+            self.assertEqual(
+                (result.candidate, result.unprompted, result.asr, result.consensus), ('shoot', text, 'ignore', 'ignore')
+            )
+        peer.transcribe.reset_mock()
+        peer.transcribe.side_effect = ['不要拍照。']
+        self.assertEqual(self.model.decide(x, peer).consensus, 'ignore')
+        peer.transcribe.assert_called_once_with(x, hints=True)
+
     def test_report_counts_false_shot_and_keeps_previous_results(self):
         x = sample()
         with (self.folder / 'clips.csv').open('w', newline='', encoding='utf-8') as manifest:
@@ -218,7 +244,8 @@ class VoiceTests(unittest.TestCase):
         except FileNotFoundError as e:
             self.skipTest(str(e))
         for x in (sample(), sample()[::-1], np.zeros(16000, dtype=np.int16)):
-            logits = scores(features(x)[None], model.layers)[0] if features(x).any() else np.zeros(3, dtype=int)
+            data = features(x)
+            logits = scores(data[None], model.layers)[0] if data.any() else np.zeros(3, dtype=int)
             label, values = arm.predict(x)
             self.assertEqual(values, tuple(logits))
             self.assertEqual(label, int(classify(logits[None], model.margin)[0]))

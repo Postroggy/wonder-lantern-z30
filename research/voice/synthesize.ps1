@@ -19,7 +19,10 @@ if ($voices.Count -lt 3) { throw 'Install at least three local Mandarin voices b
 $dir = New-Item -ItemType Directory -Path $OutputDirectory
 $rates = @(1.0, 0.78, 0.87, 0.95, 1.04, 1.12, 1.23, 1.32, 0.91, 1.16)
 $pitches = @(1.0, 1.07, 0.93, 1.13, 0.88, 1.04, 0.94, 1.10, 1.02, 0.97)
-$items = @($prompts.shoot, $prompts.cancel) + $prompts.other
+$other = foreach ($prompt in $prompts.other) {
+    if ($prompt -is [string]) { $prompt } else { $prompt.hint }
+}
+$items = @($prompts.shoot, $prompts.cancel) + $other
 $rows = [Collections.Generic.List[object]]::new()
 $synth = $synthType::new()
 try {

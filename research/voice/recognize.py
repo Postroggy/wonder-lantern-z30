@@ -23,7 +23,9 @@ class Recognition:
     small: str
     margin: int
     transcript: str | None
+    unprompted: str | None
     asr: str | None
+    candidate: str
     consensus: str
 
 
@@ -45,8 +47,12 @@ class Recognizer:
             top = sorted(map(int, logits[0]))
             gap = top[-1] - top[-2]
             small = LABELS[int(classify(logits, self.margin)[0])]
+        ignore = LABELS[0]
         if baseline is None:
-            return Recognition(small, gap, None, None, LABELS[0])
-        text = baseline.transcribe(pcm)
-        asr = LABELS[command(text)]
-        return Recognition(small, gap, text, asr, asr if small == asr else LABELS[0])
+            return Recognition(small, gap, None, None, None, ignore, ignore)
+        text = baseline.transcribe(pcm, hints=True)
+        proposed = LABELS[command(text)]
+        candidate = proposed if proposed == small else ignore
+        unprompted = baseline.transcribe(pcm) if proposed != ignore else None
+        asr = proposed if unprompted and LABELS[command(unprompted)] == proposed else ignore
+        return Recognition(small, gap, text, unprompted, asr, candidate, asr if small == asr else ignore)

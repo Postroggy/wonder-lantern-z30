@@ -45,7 +45,7 @@ def evaluate(model, baseline, corpus, split, snr, save):
             pcm = add_noise(pcm, snr, 173 + index)
         result = model.decide(pcm, baseline)
         results.append(dict(file=r.path.name, phrase=r.text, expected=LABELS[r.label], **asdict(result)))
-    engines = ('small', 'asr', 'consensus') if baseline else ('small',)
+    engines = ('small', 'asr', 'candidate', 'consensus') if baseline else ('small',)
     report = dict(
         split=split,
         clips=len(results),
@@ -69,6 +69,7 @@ def main():
     cmd = parser.add_subparsers(dest='action', required=True)
     wav = cmd.add_parser('wav')
     wav.add_argument('path', type=Path)
+    wav.add_argument('--replay', action='store_true', help='simulate the decision on the ARM JPEG queue')
     bench = cmd.add_parser('evaluate')
     bench.add_argument('corpus', type=Path)
     bench.add_argument('--split', choices=['dev', 'test'], default='test')
@@ -79,7 +80,15 @@ def main():
         model = Recognizer(args.model)
         with TinyASR(args.tinyasr) if args.tinyasr else nullcontext() as baseline:
             if args.action == 'wav':
-                output = asdict(model.decide(read_pcm(args.path), baseline))
+                pcm = read_pcm(args.path)
+                result = model.decide(pcm, baseline)
+                output = asdict(result)
+                if args.replay:
+                    if not baseline:
+                        parser.error('--replay requires --tinyasr')
+                    from tools.verify_voice_arm import replay_wav
+
+                    output['simulated_queue'] = replay_wav(model, pcm, result)
             else:
                 if args.save and args.save.exists():
                     raise ValueError('choose a new directory for results')

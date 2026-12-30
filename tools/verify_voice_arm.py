@@ -5,6 +5,7 @@
 """Check ARM scores against NumPy and optionally replay real TinyASR decisions in the JPEG queue."""
 
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 
@@ -30,9 +31,45 @@ def check_scores(model, compiled, examples):
             raise AssertionError(f'{clip.path.name}: expected {expected}, got {got}')
 
 
-def check_queue(model, compiled, examples, runtime):
+@contextmanager
+def queue_fixture():
     from tests import test_precapture_queue as q
 
+    if getattr(q.QueueTests, '__unittest_skip__', False):
+        raise ValueError(q.QueueTests.__unittest_skip_why__)
+    fx = q.QueueTests('test_one')
+    try:
+        q.QueueTests.setUpClass()
+        fx.setUp()
+        yield q, fx
+    finally:
+        fx.doCleanups()
+        q.QueueTests.doClassCleanups()
+
+
+def replay_wav(model, pcm, result):
+    compiled = compile_voice(model.layers)
+    with queue_fixture() as (q, fx):
+        arm = ArmVoice(compiled, model.margin, fx, q.Q, q.EPOCH)
+        ready = 5000
+        times = {16: -301, 32: -300, 48: -10}
+        for ident, tick in times.items():
+            fx.frame(ident, ready + tick)
+        edge = arm.replay(pcm, LABELS.index(result.asr), ready)
+        fx.assertEqual(edge, NO_EDGE if result.consensus == 'ignore' else q.OK)
+        if edge == NO_EDGE:
+            fx.edge(ready + 1, 0)
+        if result.consensus == 'shoot':
+            times[64] = 60
+            fx.frame(64, ready + 60)
+        fx.seal(len(times), now=ready + 100)
+        fx.assertEqual(fx.drain(now=ready + 101), q.DONE)
+        saved = sorted(times[k] for k in fx.saved)
+        fx.assertEqual(saved, [-300, -10, 60] if result.consensus == 'shoot' else [])
+        return dict(edge=edge == q.OK, kept_ms=saved, discarded_ms=sorted(times[k] for k in fx.rollback))
+
+
+def check_queue(model, compiled, examples, runtime):
     cases = {}
     with TinyASR(runtime) as baseline:
         for r in examples:
@@ -50,10 +87,7 @@ def check_queue(model, compiled, examples, runtime):
     cancel, no, _ = cases[2]
     other, ignore, _ = cases[0]
     ready = 5000
-    q.QueueTests.setUpClass()
-    fx = q.QueueTests('test_one')
-    try:
-        fx.setUp()
+    with queue_fixture() as (q, fx):
         arm = ArmVoice(compiled, model.margin, fx, q.Q, q.EPOCH)
         fx.frame(16, ready - 301)
         first = fx.frame(32, ready - 300)
@@ -94,9 +128,6 @@ def check_queue(model, compiled, examples, runtime):
         fx.seal(2, now=ready + 100)
         fx.assertEqual(fx.drain(now=ready + 101), q.DONE)
         fx.assertEqual(fx.saved, {16: before, 32: after})
-    finally:
-        fx.doCleanups()
-        q.QueueTests.doClassCleanups()
     return {LABELS[i]: v[2] for i, v in cases.items()}
 
 

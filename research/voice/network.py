@@ -58,6 +58,18 @@ def scores(x, layers):
     raise ValueError('missing classifier')
 
 
+def calibrate(logits, labels):
+    """Require a one-logit lead and at most 2% false positives before the independent transcript check."""
+    negative = labels == 0
+    choices = logits.argmax(axis=1)
+    top = np.sort(logits, axis=1)
+    gaps = top[:, -1] - top[:, -2]
+    false = np.sort(gaps[negative & (choices != 0)])[::-1]
+    limit = int(negative.sum()) // 50
+    confusion = (~negative) & (choices != labels) & (choices != 0)
+    return max(SCALE, int(false[limit]) + 1 if limit < len(false) else 0, int(gaps[confusion].max(initial=0)) + 1)
+
+
 def classify(logits, margin):
     order = np.sort(logits, axis=1)
     return np.where(order[:, -1] - order[:, -2] >= margin, logits.argmax(axis=1), 0)

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .data import COMMANDS, RATE
+from .data import COMMANDS, NEGATIVE_HINTS, RATE
 
-PHRASES = ' '.join(COMMANDS).encode('utf-8')
+PHRASES = ' '.join([*COMMANDS, *NEGATIVE_HINTS]).encode('utf-8')
 
 
 def trim_silence(pcm):
@@ -52,7 +52,7 @@ class TinyASR:
             raise ValueError(err.value.decode())
         configure(self.model, threads)
 
-    def transcribe(self, pcm: np.ndarray) -> str:
+    def transcribe(self, pcm: np.ndarray, *, hints=False) -> str:
         if not self.model or pcm.dtype != np.int16 or pcm.ndim != 1 or not 0 < len(pcm) <= 4 * RATE:
             raise ValueError('expected an open recognizer and 16 kHz mono PCM16')
         err = c.create_string_buffer(512)
@@ -66,7 +66,8 @@ class TinyASR:
                 words.extend(word['text'] for word in json.loads(fragment))
 
         try:
-            self._context(session, PHRASES, None, None, 0.6)
+            if hints:
+                self._context(session, PHRASES, None, None, 1.5)
             pcm = trim_silence(pcm)
             for offset in range(0, len(pcm), 1600):
                 chunk = pcm[offset : offset + 1600].astype(np.float32) / np.float32(32768)

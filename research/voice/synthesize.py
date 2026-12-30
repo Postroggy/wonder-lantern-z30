@@ -15,7 +15,7 @@ import wave
 
 import numpy as np
 
-from .data import COMMANDS, PROMPTS, RATE, clips
+from .data import COMMANDS, OTHER, PROMPTS, RATE, clips
 
 
 @lru_cache(maxsize=1)
@@ -32,8 +32,8 @@ def synthesizer(root):
     if not config.validate():
         raise ValueError('expected the extracted vits-zh-hf-fanchen-C model directory')
     tts = s.OfflineTts(config)
-    if tts.sample_rate != RATE or tts.num_speakers < 96:
-        raise ValueError('expected a 16 kHz model with at least 96 speakers')
+    if tts.sample_rate != RATE or tts.num_speakers < 120:
+        raise ValueError('expected a 16 kHz model with at least 120 speakers')
     return tts
 
 
@@ -42,9 +42,10 @@ def render(args):
     tts = synthesizer(root)
     rng = random.Random(173 + sid)
     split = 'train' if sid < 64 else ('dev' if sid < 80 else 'test')
-    negatives = PROMPTS['other'] + (PROMPTS['unseen'] if split == 'test' else [])
+    negatives = OTHER + (PROMPTS['unseen'] if split == 'test' else [])
     lines = [(phrase, speed) for speed in (0.91, 1, 1.12, 1.25) for phrase in COMMANDS]
-    lines.extend((phrase, rng.uniform(0.92, 1.24)) for phrase in rng.sample(negatives, 24))
+    controls = PROMPTS['challenge'] if sid >= 96 else rng.sample(negatives, 24)
+    lines.extend((phrase, rng.uniform(0.92, 1.24)) for phrase in controls)
     rows = []
     for i, (text, speed) in enumerate(lines):
         audio = tts.generate(text, sid=sid, speed=speed)
@@ -67,7 +68,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--windows', type=Path, help='include an existing synthesize.ps1 corpus')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--windows', type=Path, help='include an existing synthesize.ps1 corpus')
+    mode.add_argument('--challenge', action='store_true', help='test only, with different voices and negative phrases')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
     if not 1 <= args.jobs <= 16:
@@ -79,8 +82,9 @@ def main():
             name = 'windows-' + clip.path.name
             shutil.copyfile(clip.path, args.output / name)
             rows.append((name, clip.text, clip.speaker, clip.split))
+    speakers = range(96, 120) if args.challenge else range(96)
     with ProcessPoolExecutor(args.jobs) as pool:
-        for i, group in enumerate(pool.map(render, ((args.model, args.output, v) for v in range(96)))):
+        for i, group in enumerate(pool.map(render, ((args.model, args.output, v) for v in speakers))):
             rows.extend(group)
             if i % 8 == 7:
                 print(i + 1, 'voices,', len(rows), 'clips', flush=True)

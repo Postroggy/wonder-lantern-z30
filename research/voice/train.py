@@ -12,7 +12,7 @@ import torch
 from torch import nn
 
 from .data import COMMANDS, RATE, clips, features, read_pcm
-from .network import CHANNELS, SCALE, classify, export_c, load, scores, shapes
+from .network import CHANNELS, SCALE, calibrate, classify, export_c, load, scores, shapes
 
 
 def augment(pcm, rng):
@@ -78,18 +78,6 @@ def quantize(model):
         out[f'b{i}'] = np.rint(layer.bias.detach().numpy() * SCALE * (1 << shift)).astype(np.int32)
         out[f's{i}'] = np.uint8(shift)
     return out
-
-
-def calibrate(logits, labels):
-    """Choose the smallest gap allowing at most 1% false positives on development negatives."""
-    negative = labels == 0
-    choices = logits.argmax(axis=1)
-    top = np.sort(logits, axis=1)
-    gaps = top[:, -1] - top[:, -2]
-    false = np.sort(gaps[negative & (choices != 0)])[::-1]
-    limit = int(negative.sum()) // 100
-    confusion = (~negative) & (choices != labels) & (choices != 0)
-    return max(SCALE // 2, int(false[limit]) + 1 if limit < len(false) else 0, int(gaps[confusion].max(initial=0)) + 1)
 
 
 def train(root, output, seed, epochs):

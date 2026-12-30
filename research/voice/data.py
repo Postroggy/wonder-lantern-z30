@@ -20,6 +20,8 @@ HERE = Path(__file__).resolve().parent
 RATE = 16000
 SHAPE = (32, 24)
 PROMPTS = json.loads((HERE / 'prompts.json').read_text(encoding='utf-8'))
+NEGATIVE_HINTS = [s['hint'] for s in PROMPTS['other'] if isinstance(s, dict)]
+OTHER = [s['hint'] if isinstance(s, dict) else s for s in PROMPTS['other']]
 LABELS = ('ignore', 'shoot', 'cancel')
 COMMANDS = {PROMPTS[key]: i for i, key in enumerate(LABELS) if i}
 
